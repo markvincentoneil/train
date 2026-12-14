@@ -83,7 +83,7 @@ a { color: inherit; }
 <body>
 
 <h1>🚂 Domino Scanner</h1>
-<p>Mexican Train • Experimental v0.5</p>
+<p>Mexican Train • Experimental v0.6</p>
 
 <p>
 Photograph your remaining dominoes face up.
@@ -177,7 +177,7 @@ let ready = false;
 function draw() {
     if (ready) {
         ctx.drawImage(base, 0, 0);
-        for(const t of tiles){const c=Math.cos(t.angle),sn=Math.sin(t.angle);let counts=[0,0];for(const p of points){let dx=p.x-t.x,dy=p.y-t.y,u=dx*c+dy*sn,v=-dx*sn+dy*c;if(Math.abs(u)<t.length*.48&&Math.abs(v)<t.width*.48)counts[u<0?0:1]++;}ctx.save();ctx.translate(t.x,t.y);ctx.rotate(t.angle);ctx.strokeStyle=counts[0]+counts[1]===0?'#ff8a20':'#00bde8';ctx.lineWidth=4;ctx.strokeRect(-t.length/2,-t.width/2,t.length,t.width);ctx.beginPath();ctx.moveTo(0,-t.width/2);ctx.lineTo(0,t.width/2);ctx.stroke();ctx.restore();ctx.font='bold '+Math.max(16,t.width*.23)+'px system-ui';ctx.lineWidth=5;ctx.strokeStyle='#173f40';ctx.fillStyle='white';ctx.strokeText(counts.join(' | '),t.x-t.width*.35,t.y-t.width*.6);ctx.fillText(counts.join(' | '),t.x-t.width*.35,t.y-t.width*.6);}
+        for(const t of tiles){const c=Math.cos(t.angle),sn=Math.sin(t.angle);let counts=[0,0];for(const p of points){let dx=p.x-t.x,dy=p.y-t.y,u=dx*c+dy*sn,v=-dx*sn+dy*c;if(Math.abs(u)<t.length*.48&&Math.abs(v)<t.width*.48)counts[u<0?0:1]++;}ctx.save();ctx.translate(t.x,t.y);ctx.rotate(t.angle);ctx.strokeStyle=t.faces?.includes(null)?'#ff8a20':counts[0]+counts[1]===0?'#ff8a20':'#00bde8';ctx.lineWidth=4;ctx.strokeRect(-t.length/2,-t.width/2,t.length,t.width);ctx.beginPath();ctx.moveTo(0,-t.width/2);ctx.lineTo(0,t.width/2);ctx.stroke();ctx.restore();ctx.font='bold '+Math.max(16,t.width*.23)+'px system-ui';ctx.lineWidth=5;ctx.strokeStyle='#173f40';ctx.fillStyle='white';ctx.strokeText(counts.map((n,i)=>t.faces?.[i]===null&&n===0?'?':n).join(' | '),t.x-t.width*.35,t.y-t.width*.6);ctx.fillText(counts.map((n,i)=>t.faces?.[i]===null&&n===0?'?':n).join(' | '),t.x-t.width*.35,t.y-t.width*.6);}
 
         for (const p of points) {
             ctx.beginPath();
@@ -208,7 +208,7 @@ function draw() {
         blanks + " double blank(s)";
 
     $("undo").disabled = !history.length;
-    $("detail").textContent += " • "+tiles.length+" tiles detected";
+    $("detail").textContent += " • "+tiles.length+" tiles detected • "+tiles.filter(t=>t.faces?.includes(null)).length+" need review";
 }
 
 function scan() {
@@ -387,7 +387,7 @@ function scan() {
     }
 
     detectTiles(d,w,h,g);
-    $("status").textContent = "Verify blue tile outlines, green pips and orange possible double blanks. Unassigned pips are excluded when tiles are found.";
+    $("status").textContent = "Partial score: only matched faces are counted. Orange outlines or ? need manual review. Unboxed tiles are not counted.";
 
     draw();
 }
@@ -421,8 +421,6 @@ function detectTiles(d,w,h,g){
  for(const t of candidates){if(!tiles.some(z=>Math.hypot(z.x-t.x,z.y-t.y)<Math.min(z.width,t.width)*.65))tiles.push(t);}
  function inside(p,t){let dx=p.x-t.x,dy=p.y-t.y,c=Math.cos(t.angle),sn=Math.sin(t.angle);return Math.abs(dx*c+dy*sn)<t.length*.48&&Math.abs(-dx*sn+dy*c)<t.width*.48;}
  if(tiles.length)points=points.filter(p=>tiles.some(t=>inside(p,t)));
- // Pattern-assisted recovery: only add a missing pip when its expected position
- // has independent image evidence. Never invent a pip solely from a template.
  const patterns=[
  [],[[0,0]],[[-1,-1],[1,1]],[[-1,-1],[0,0],[1,1]],
  [[-1,-1],[1,-1],[-1,1],[1,1]],
@@ -435,26 +433,25 @@ function detectTiles(d,w,h,g){
  [[-1,-1],[0,-1],[1,-1],[-1,-1/3],[1,-1/3],[0,0],[-1,1/3],[1,1/3],[-1,1],[0,1],[1,1]],
  Array.from({length:12},(_,i)=>[i%3-1,Math.floor(i/3)*2/3-1])
  ];
- for(const t of tiles){const c=Math.cos(t.angle),sn=Math.sin(t.angle);
+
+ const raw=points.slice();points=[]; 
+ for(const t of tiles){const c=Math.cos(t.angle),sn=Math.sin(t.angle);t.faces=[];
  for(const side of [-1,1]){
- const face=points.filter(p=>inside(p,t)&&((p.x-t.x)*c+(p.y-t.y)*sn)*side>0);
- if(face.length<2||face.length>=12)continue;
+ const face=raw.filter(p=>inside(p,t)&&((p.x-t.x)*c+(p.y-t.y)*sn)*side>0);
  let best=null;
- for(let value=face.length;value<=Math.min(12,face.length+2);value++)for(let rot=0;rot<4;rot++)for(const scale of [.27,.31,.35,.39]){
+ for(let value=0;value<=12;value++)for(let rot=0;rot<4;rot++)for(const scale of [.27,.31,.35,.39]){
+ if(value!==face.length)continue;
  const expected=patterns[value].map(([a,b])=>{for(let j=0;j<rot;j++)[a,b]=[-b,a];let u=side*t.length/4+b*t.width*scale,v=a*t.width*scale;return {x:t.x+u*c-v*sn,y:t.y+u*sn+v*c};});
  let used=new Set(),error=0,ok=true;
- for(const p of face){let idx=-1,dist=Infinity;expected.forEach((z,i)=>{let dd=Math.hypot(p.x-z.x,p.y-z.y);if(!used.has(i)&&dd<dist){dist=dd;idx=i;}});if(idx<0||dist>t.width*.13){ok=false;break;}used.add(idx);error+=dist/t.width;}
+ for(const p of face){let idx=-1,dist=Infinity;expected.forEach((z,i)=>{let dd=Math.hypot(p.x-z.x,p.y-z.y);if(!used.has(i)&&dd<dist){dist=dd;idx=i;}});if(idx<0||dist>t.width*.12){ok=false;break;}used.add(idx);error+=dist/t.width;}
  if(!ok)continue;
- const missing=expected.filter((_,i)=>!used.has(i));let recovered=[];
- for(const z of missing){let rr=Math.max(2,t.width*.075),inner=0,outer=0,ni=0,no=0;for(let dy=-Math.ceil(rr*1.8);dy<=rr*1.8;dy++)for(let dx=-Math.ceil(rr*1.8);dx<=rr*1.8;dx++){let X=Math.round(z.x+dx),Y=Math.round(z.y+dy),dist=Math.hypot(dx,dy);if(X<0||Y<0||X>=w||Y>=h)continue;if(dist<rr*.65){inner+=g[Y*w+X];ni++;}else if(dist>rr*1.3&&dist<rr*1.8){outer+=g[Y*w+X];no++;}}if(ni&&no&&outer/no-inner/ni>Math.max(12,Number($("sensitivity").value)*.45))recovered.push({...z,r:rr});}
- if(recovered.length!==missing.length)continue;
- let score=error/face.length+.025*missing.length;
- if(!best||score<best.score)best={score,recovered};
+ // Blank faces require bright interiors, not merely absence of detected pips.
+ if(value===0){let dark=0,total=0;for(let u=-.30;u<=.30;u+=.035)for(let v=-.30;v<=.30;v+=.035){let U=side*t.length/4+u*t.width,V=v*t.width,X=Math.round(t.x+U*c-V*sn),Y=Math.round(t.y+U*sn+V*c);if(X<0||Y<0||X>=w||Y>=h){dark++;total++;continue;}let k=(Y*w+X)*4;total++;if(g[Y*w+X]<155||Math.max(d[k],d[k+1],d[k+2])-Math.min(d[k],d[k+1],d[k+2])>45)dark++;}if(dark/total>.018)continue;}
+ let score=error/Math.max(1,face.length);if(!best||score<best.score)best={value,score};
  }
- if(best)for(const p of best.recovered)if(!points.some(z=>Math.hypot(z.x-p.x,z.y-p.y)<t.width*.10))points.push(p);
+ t.faces.push(best?best.value:null);if(best)points.push(...face);
  }}
-
- for(const t of tiles){if(points.some(p=>inside(p,t)))continue;let dark=0,total=0,c=Math.cos(t.angle),sn=Math.sin(t.angle);
+ for(const t of tiles){if(!t.faces||t.faces.some(v=>v!==0))continue;let dark=0,total=0,c=Math.cos(t.angle),sn=Math.sin(t.angle);
  for(let u=-.42;u<=.42;u+=.025){if(Math.abs(u)<.12)continue;for(let v=-.36;v<=.36;v+=.04){let X=Math.round(t.x+u*t.length*c-v*t.width*sn),Y=Math.round(t.y+u*t.length*sn+v*t.width*c);if(X<0||Y<0||X>=w||Y>=h)continue;total++;if(g[Y*w+X]<155)dark++;}}
  if(total&&dark/total<.025)blankCandidates.push(t);
  }
