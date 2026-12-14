@@ -83,7 +83,7 @@ a { color: inherit; }
 <body>
 
 <h1>🚂 Domino Scanner</h1>
-<p>Mexican Train • Experimental v0.3</p>
+<p>Mexican Train • Experimental v0.4</p>
 
 <p>
 Photograph your remaining dominoes face up.
@@ -126,7 +126,7 @@ Check the detected pips before using the score.
     </label>
 
     <small>
-        Check orange outlines for possible double blanks. Adjust the number manually if needed.
+        Blue outlines show estimated tiles and their two face counts. Orange means no detected pips; confirm double blanks manually.
     </small>
 </section>
 
@@ -170,13 +170,14 @@ const bc = base.getContext("2d", {
 
 let points = [];
 let blankCandidates = [];
+let tiles = [];
 let history = [];
 let ready = false;
 
 function draw() {
     if (ready) {
         ctx.drawImage(base, 0, 0);
-        for(const t of blankCandidates){ctx.save();ctx.translate(t.x,t.y);ctx.rotate(t.angle);ctx.strokeStyle='#ff8a20';ctx.lineWidth=5;ctx.strokeRect(-t.length/2,-t.width/2,t.length,t.width);ctx.restore();}
+        for(const t of tiles){const c=Math.cos(t.angle),sn=Math.sin(t.angle);let counts=[0,0];for(const p of points){let dx=p.x-t.x,dy=p.y-t.y,u=dx*c+dy*sn,v=-dx*sn+dy*c;if(Math.abs(u)<t.length*.48&&Math.abs(v)<t.width*.48)counts[u<0?0:1]++;}ctx.save();ctx.translate(t.x,t.y);ctx.rotate(t.angle);ctx.strokeStyle=counts[0]+counts[1]===0?'#ff8a20':'#00bde8';ctx.lineWidth=4;ctx.strokeRect(-t.length/2,-t.width/2,t.length,t.width);ctx.beginPath();ctx.moveTo(0,-t.width/2);ctx.lineTo(0,t.width/2);ctx.stroke();ctx.restore();ctx.font='bold '+Math.max(16,t.width*.23)+'px system-ui';ctx.lineWidth=5;ctx.strokeStyle='#173f40';ctx.fillStyle='white';ctx.strokeText(counts.join(' | '),t.x-t.width*.35,t.y-t.width*.6);ctx.fillText(counts.join(' | '),t.x-t.width*.35,t.y-t.width*.6);}
 
         for (const p of points) {
             ctx.beginPath();
@@ -207,6 +208,7 @@ function draw() {
         blanks + " double blank(s)";
 
     $("undo").disabled = !history.length;
+    $("detail").textContent += " • "+tiles.length+" tiles detected";
 }
 
 function scan() {
@@ -384,43 +386,47 @@ function scan() {
         }
     }
 
-    detectBlanks(d,w,h,g);
-    $("status").textContent = "Estimated count. Verify green pips and orange possible double blanks.";
+    detectTiles(d,w,h,g);
+    $("status").textContent = "Verify blue tile outlines, green pips and orange possible double blanks. Unassigned pips are excluded when tiles are found.";
 
     draw();
 }
 
-function detectBlanks(d,w,h,g){
- blankCandidates=[];
- // Find connected light, low-chroma tile surfaces; bridge narrow divider/pip gaps.
- const n=w*h, m=new Uint8Array(n), seen=new Uint8Array(n), q=new Int32Array(n);
- for(let i=0;i<n;i++){let k=i*4,lo=Math.min(d[k],d[k+1],d[k+2]),hi=Math.max(d[k],d[k+1],d[k+2]);m[i]=lo>145&&hi-lo<65?1:0;}
- const gap=Math.max(2,Math.round(Math.min(w,h)*.006));
- for(let y=0;y<h;y++){let last=-100;for(let x=0;x<w;x++){let i=y*w+x;if(m[i]){if(x-last<=gap)for(let z=last+1;z<x;z++)m[y*w+z]=1;last=x;}}}
- for(let x=0;x<w;x++){let last=-100;for(let y=0;y<h;y++){let i=y*w+x;if(m[i]){if(y-last<=gap)for(let z=last+1;z<y;z++)m[z*w+x]=1;last=y;}}}
- for(let i=0;i<n;i++){if(!m[i]||seen[i])continue;let head=0,tail=1,sx=0,sy=0,xx=0,yy=0,xy=0;q[0]=i;seen[i]=1;
- while(head<tail){let j=q[head++],x=j%w,y=(j/w)|0;sx+=x;sy+=y;xx+=x*x;yy+=y*y;xy+=x*y;for(const k of [x?j-1:-1,x<w-1?j+1:-1,y?j-w:-1,y<h-1?j+w:-1])if(k>=0&&m[k]&&!seen[k]){seen[k]=1;q[tail++]=k;}}
- if(tail<n*.0015||tail>n*.35)continue;
- let x=sx/tail,y=sy/tail,angle=.5*Math.atan2(2*(xy/tail-x*y),xx/tail-x*x-(yy/tail-y*y)),c=Math.cos(angle),s=Math.sin(angle),u0=Infinity,u1=-Infinity,v0=Infinity,v1=-Infinity;
- for(let k=0;k<tail;k++){let j=q[k],dx=j%w-x,dy=((j/w)|0)-y,u=dx*c+dy*s,v=-dx*s+dy*c;u0=Math.min(u0,u);u1=Math.max(u1,u);v0=Math.min(v0,v);v1=Math.max(v1,v);}
- let length=u1-u0+1,width=v1-v0+1,ratio=length/width;
- if(ratio<1.65||ratio>2.4||tail/(length*width)<.70||width<25)continue;
- let uc=(u0+u1)/2,vc=(v0+v1)/2;x+=uc*c-vc*s;y+=uc*s+vc*c;
- if(points.some(p=>{let dx=p.x-x,dy=p.y-y;return Math.abs(dx*c+dy*s)<length*.48&&Math.abs(-dx*s+dy*c)<width*.48;}))continue;
- // Require a dark transverse divider and bright, nearly unmarked interiors on both halves.
- function sample(u,v){let X=Math.round(x+u*c-v*s),Y=Math.round(y+u*s+v*c);return X>=0&&X<w&&Y>=0&&Y<h?g[Y*w+X]:0;}
- let divider=0;
- for(let u=-length*.12;u<=length*.12;u+=1){let dark=0;for(let k=0;k<25;k++)if(sample(u,(k/24-.5)*width*.78)<120)dark++;divider=Math.max(divider,dark/25);}
- if(divider<.65)continue;
- let dark=0,count=0;
- for(let u=-.42;u<=.42;u+=.025){if(Math.abs(u)<.14)continue;for(let v=-.36;v<=.36;v+=.04){count++;if(sample(u*length,v*width)<150)dark++;}}
- if(dark/count>.025)continue;
- blankCandidates.push({x,y,angle,length,width});
+function detectTiles(d,w,h,g){
+ tiles=[];blankCandidates=[];
+ const n=w*h,mask=new Uint8Array(n),q=new Int32Array(n);
+ // Black, elongated separator components, independent of touching ivory tile bodies.
+ for(let i=0;i<n;i++){let k=i*4;mask[i]=g[i]<105&&Math.max(d[k],d[k+1],d[k+2])-Math.min(d[k],d[k+1],d[k+2])<45?1:0;}
+ const candidates=[];
+ for(let i=0;i<n;i++){if(!mask[i])continue;let head=0,tail=1,sx=0,sy=0,xx=0,yy=0,xy=0;q[0]=i;mask[i]=0;
+ while(head<tail){let j=q[head++],x=j%w,y=(j/w)|0;sx+=x;sy+=y;xx+=x*x;yy+=y*y;xy+=x*y;for(const k of [x?j-1:-1,x<w-1?j+1:-1,y?j-w:-1,y<h-1?j+w:-1])if(k>=0&&mask[k]){mask[k]=0;q[tail++]=k;}}
+ if(tail<25||tail>n*.02)continue;
+ let x=sx/tail,y=sy/tail,theta=.5*Math.atan2(2*(xy/tail-x*y),xx/tail-x*x-(yy/tail-y*y)),c=Math.cos(theta),sn=Math.sin(theta),a=Infinity,b=-Infinity,e=Infinity,f=-Infinity;
+ for(let k=0;k<tail;k++){let j=q[k],dx=j%w-x,dy=((j/w)|0)-y,u=dx*c+dy*sn,v=-dx*sn+dy*c;a=Math.min(a,u);b=Math.max(b,u);e=Math.min(e,v);f=Math.max(f,v);}
+ let len=b-a+1,thick=f-e+1;if(len<Math.min(w,h)*.025||len>Math.min(w,h)*.45||len/thick<4||tail/(len*thick)<.45)continue;
+ x+=(a+b)/2*c-(e+f)/2*sn;y+=(a+b)/2*sn+(e+f)/2*c;
+ let angle=theta+Math.PI/2,ac=Math.cos(angle),as=Math.sin(angle);
+ function ivory(u,v){let X=Math.round(x+u*ac-v*as),Y=Math.round(y+u*as+v*ac);if(X<0||Y<0||X>=w||Y>=h)return false;let k=(Y*w+X)*4,lo=Math.min(d[k],d[k+1],d[k+2]),hi=Math.max(d[k],d[k+1],d[k+2]);return lo>125&&hi-lo<70;}
+ // Fit a 2:1 rectangle around the separator, checking both faces and corners.
+ let best=null;
+ for(const factor of [1.12,1.22,1.32,1.42]){let width=len*factor,length=width*2;let good=0,total=0;
+ for(const side of [-1,1])for(const u of [.12,.28,.43])for(const v of [-.43,-.30,0,.30,.43]){total++;if(ivory(side*u*length,v*width))good++;}
+ let corners=0;for(const u of [-.43,.43])for(const v of [-.43,.43])if(ivory(u*length,v*width))corners++;
+ let score=good/total+.06*corners-.025*Math.abs(factor-1.22);
+ if(good/total>=.63&&corners>=3&&(!best||score>best.score))best={x,y,angle,width,length,score};
  }
- // A standard set contains only one double blank. Multiple candidates require manual review.
+ if(best)candidates.push(best);
+ }
+ candidates.sort((a,b)=>b.score-a.score);
+ for(const t of candidates){if(!tiles.some(z=>Math.hypot(z.x-t.x,z.y-t.y)<Math.min(z.width,t.width)*.65))tiles.push(t);}
+ function inside(p,t){let dx=p.x-t.x,dy=p.y-t.y,c=Math.cos(t.angle),sn=Math.sin(t.angle);return Math.abs(dx*c+dy*sn)<t.length*.48&&Math.abs(-dx*sn+dy*c)<t.width*.48;}
+ if(tiles.length)points=points.filter(p=>tiles.some(t=>inside(p,t)));
+ for(const t of tiles){if(points.some(p=>inside(p,t)))continue;let dark=0,total=0,c=Math.cos(t.angle),sn=Math.sin(t.angle);
+ for(let u=-.42;u<=.42;u+=.025){if(Math.abs(u)<.12)continue;for(let v=-.36;v<=.36;v+=.04){let X=Math.round(t.x+u*t.length*c-v*t.width*sn),Y=Math.round(t.y+u*t.length*sn+v*t.width*c);if(X<0||Y<0||X>=w||Y>=h)continue;total++;if(g[Y*w+X]<155)dark++;}}
+ if(total&&dark/total<.025)blankCandidates.push(t);
+ }
  $("blanks").value=blankCandidates.length===1?1:0;
 }
-
 async function load(e) {
     let f = e.target.files[0];
 
