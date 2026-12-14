@@ -83,15 +83,23 @@ a { color: inherit; }
 <body>
 
 <h1>🚂 Domino Scanner</h1>
-<p>Mexican Train • Experimental v0.1</p>
+<p>Mexican Train • Experimental v0.2</p>
 
 <p>
 Photograph your remaining dominoes face up.
 Check the detected pips before using the score.
 </p>
 
+<button id="live">📷 Live Camera</button>
+<section id="preview" hidden>
+<video id="video" autoplay playsinline muted style="width:100%;border-radius:10px"></video>
+<button id="torch" disabled>Flashlight On</button>
+<button id="capture" disabled>Capture Photo</button>
+<button id="closeCamera">Close Camera</button>
+<p id="cameraStatus" role="status"></p>
+</section>
 <label class="pick" for="camera">
-    📷 Scan Dominoes
+    Native Camera
 </label>
 
 <input id="camera" type="file"
@@ -482,6 +490,48 @@ $("undo").onclick = () => {
         draw();
     }
 };
+let stream=null, torchOn=false;
+const video=$("video");
+function closeCamera(){
+    if(stream) stream.getTracks().forEach(t=>t.stop());
+    stream=null; video.srcObject=null; torchOn=false;
+    $("preview").hidden=true; $("torch").disabled=true;
+    $("torch").textContent="Flashlight On"; $("capture").disabled=true;
+}
+$("live").onclick=async()=>{
+    closeCamera(); $("preview").hidden=false;
+    $("cameraStatus").textContent="Opening camera...";
+    $("live").disabled=true;
+    try{
+        stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"}}});
+        video.srcObject=stream; await video.play();
+        const track=stream.getVideoTracks()[0];
+        const caps=track.getCapabilities?.()||{};
+        $("torch").disabled=!caps.torch;
+        $("capture").disabled=false;
+        $("cameraStatus").textContent=caps.torch?"Flashlight available.":"Flashlight control unavailable in this browser. Try Native Camera.";
+    }catch(e){closeCamera();$("status").textContent="Live camera unavailable. Try Native Camera.";}
+    finally{$("live").disabled=false;}
+};
+$("torch").onclick=async()=>{
+    const track=stream?.getVideoTracks()[0]; if(!track)return;
+    $("torch").disabled=true;
+    try{await track.applyConstraints({advanced:[{torch:!torchOn}]});torchOn=!torchOn;$("torch").textContent=torchOn?"Flashlight Off":"Flashlight On";}
+    catch(e){$("cameraStatus").textContent="Could not change flashlight. Try Native Camera.";}
+    finally{if(stream)$("torch").disabled=false;}
+};
+$("capture").onclick=()=>{
+    if(!stream||!video.videoWidth)return;
+    const scale=Math.min(1,1400/Math.max(video.videoWidth,video.videoHeight));
+    base.width=canvas.width=Math.round(video.videoWidth*scale);
+    base.height=canvas.height=Math.round(video.videoHeight*scale);
+    bc.drawImage(video,0,0,base.width,base.height);
+    closeCamera();ready=true;canvas.hidden=false;$("help").hidden=false;$("rescan").disabled=false;$("blanks").value=0;scan();
+};
+$("closeCamera").onclick=closeCamera;
+$("camera").addEventListener("click",closeCamera);
+$("gallery").addEventListener("click",closeCamera);
+window.addEventListener("pagehide",closeCamera);
 </script>
 
 </body>
