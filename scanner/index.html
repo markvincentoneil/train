@@ -83,7 +83,7 @@ a { color: inherit; }
 <body>
 
 <h1>🚂 Domino Scanner</h1>
-<p>Mexican Train • Experimental v0.2</p>
+<p>Mexican Train • Experimental v0.3</p>
 
 <p>
 Photograph your remaining dominoes face up.
@@ -126,7 +126,7 @@ Check the detected pips before using the score.
     </label>
 
     <small>
-        Enter double blanks manually in this version.
+        Check orange outlines for possible double blanks. Adjust the number manually if needed.
     </small>
 </section>
 
@@ -169,12 +169,14 @@ const bc = base.getContext("2d", {
 });
 
 let points = [];
+let blankCandidates = [];
 let history = [];
 let ready = false;
 
 function draw() {
     if (ready) {
         ctx.drawImage(base, 0, 0);
+        for(const t of blankCandidates){ctx.save();ctx.translate(t.x,t.y);ctx.rotate(t.angle);ctx.strokeStyle='#ff8a20';ctx.lineWidth=5;ctx.strokeRect(-t.length/2,-t.width/2,t.length,t.width);ctx.restore();}
 
         for (const p of points) {
             ctx.beginPath();
@@ -382,11 +384,41 @@ function scan() {
         }
     }
 
-    $("status").textContent =
-        "Estimated count. Verify the green circles " +
-        "and enter double blanks manually.";
+    detectBlanks(d,w,h,g);
+    $("status").textContent = "Estimated count. Verify green pips and orange possible double blanks.";
 
     draw();
+}
+
+function detectBlanks(d,w,h,g){
+ blankCandidates=[];
+ // Find connected light, low-chroma tile surfaces; bridge narrow divider/pip gaps.
+ const n=w*h, m=new Uint8Array(n), seen=new Uint8Array(n), q=new Int32Array(n);
+ for(let i=0;i<n;i++){let k=i*4,lo=Math.min(d[k],d[k+1],d[k+2]),hi=Math.max(d[k],d[k+1],d[k+2]);m[i]=lo>145&&hi-lo<65?1:0;}
+ const gap=Math.max(2,Math.round(Math.min(w,h)*.006));
+ for(let y=0;y<h;y++){let last=-100;for(let x=0;x<w;x++){let i=y*w+x;if(m[i]){if(x-last<=gap)for(let z=last+1;z<x;z++)m[y*w+z]=1;last=x;}}}
+ for(let x=0;x<w;x++){let last=-100;for(let y=0;y<h;y++){let i=y*w+x;if(m[i]){if(y-last<=gap)for(let z=last+1;z<y;z++)m[z*w+x]=1;last=y;}}}
+ for(let i=0;i<n;i++){if(!m[i]||seen[i])continue;let head=0,tail=1,sx=0,sy=0,xx=0,yy=0,xy=0;q[0]=i;seen[i]=1;
+ while(head<tail){let j=q[head++],x=j%w,y=(j/w)|0;sx+=x;sy+=y;xx+=x*x;yy+=y*y;xy+=x*y;for(const k of [x?j-1:-1,x<w-1?j+1:-1,y?j-w:-1,y<h-1?j+w:-1])if(k>=0&&m[k]&&!seen[k]){seen[k]=1;q[tail++]=k;}}
+ if(tail<n*.0015||tail>n*.35)continue;
+ let x=sx/tail,y=sy/tail,angle=.5*Math.atan2(2*(xy/tail-x*y),xx/tail-x*x-(yy/tail-y*y)),c=Math.cos(angle),s=Math.sin(angle),u0=Infinity,u1=-Infinity,v0=Infinity,v1=-Infinity;
+ for(let k=0;k<tail;k++){let j=q[k],dx=j%w-x,dy=((j/w)|0)-y,u=dx*c+dy*s,v=-dx*s+dy*c;u0=Math.min(u0,u);u1=Math.max(u1,u);v0=Math.min(v0,v);v1=Math.max(v1,v);}
+ let length=u1-u0+1,width=v1-v0+1,ratio=length/width;
+ if(ratio<1.65||ratio>2.4||tail/(length*width)<.70||width<25)continue;
+ let uc=(u0+u1)/2,vc=(v0+v1)/2;x+=uc*c-vc*s;y+=uc*s+vc*c;
+ if(points.some(p=>{let dx=p.x-x,dy=p.y-y;return Math.abs(dx*c+dy*s)<length*.48&&Math.abs(-dx*s+dy*c)<width*.48;}))continue;
+ // Require a dark transverse divider and bright, nearly unmarked interiors on both halves.
+ function sample(u,v){let X=Math.round(x+u*c-v*s),Y=Math.round(y+u*s+v*c);return X>=0&&X<w&&Y>=0&&Y<h?g[Y*w+X]:0;}
+ let divider=0;
+ for(let u=-length*.12;u<=length*.12;u+=1){let dark=0;for(let k=0;k<25;k++)if(sample(u,(k/24-.5)*width*.78)<120)dark++;divider=Math.max(divider,dark/25);}
+ if(divider<.65)continue;
+ let dark=0,count=0;
+ for(let u=-.42;u<=.42;u+=.025){if(Math.abs(u)<.14)continue;for(let v=-.36;v<=.36;v+=.04){count++;if(sample(u*length,v*width)<150)dark++;}}
+ if(dark/count>.025)continue;
+ blankCandidates.push({x,y,angle,length,width});
+ }
+ // A standard set contains only one double blank. Multiple candidates require manual review.
+ $("blanks").value=blankCandidates.length===1?1:0;
 }
 
 async function load(e) {
