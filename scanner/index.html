@@ -1,0 +1,488 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Domino Scanner</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: auto;
+    max-width: 650px;
+    padding: 20px;
+    background: #faf3e4;
+    color: #173f40;
+    font: 17px system-ui, sans-serif;
+}
+
+h1 { margin: 8px 0; }
+
+button, label.pick {
+    display: inline-block;
+    background: #174c4d;
+    color: white;
+    border: 0;
+    border-radius: 12px;
+    padding: 14px;
+    margin: 5px 0;
+    font: inherit;
+    cursor: pointer;
+}
+
+label.pick {
+    background: #a94b25;
+}
+
+input[type=file] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+canvas {
+    width: 100%;
+    height: auto;
+    touch-action: manipulation;
+    border-radius: 10px;
+}
+
+section {
+    background: white;
+    padding: 16px;
+    border-radius: 14px;
+    margin: 12px 0;
+}
+
+#total {
+    font-size: 64px;
+    display: block;
+    text-align: center;
+}
+
+#detail {
+    display: block;
+    text-align: center;
+}
+
+input[type=number] {
+    font: inherit;
+    width: 80px;
+    padding: 8px;
+}
+
+small { display: block; }
+button:disabled { opacity: .5; }
+a { color: inherit; }
+</style>
+</head>
+
+<body>
+
+<h1>🚂 Domino Scanner</h1>
+<p>Mexican Train • Experimental v0.1</p>
+
+<p>
+Photograph your remaining dominoes face up.
+Check the detected pips before using the score.
+</p>
+
+<label class="pick" for="camera">
+    📷 Scan Dominoes
+</label>
+
+<input id="camera" type="file"
+       accept="image/*" capture="environment">
+
+<label class="pick" for="gallery">
+    Choose Photo
+</label>
+
+<input id="gallery" type="file" accept="image/*">
+
+<section>
+    <strong id="total">0</strong>
+    <span id="detail">0 pips + 0 double blanks</span>
+
+    <p id="status" role="status">
+        Choose a photo to begin.
+    </p>
+
+    <label>
+        Double blanks (50 points each)
+        <input id="blanks" type="number"
+               min="0" max="1" step="1" value="0">
+    </label>
+
+    <small>
+        Enter double blanks manually in this version.
+    </small>
+</section>
+
+<canvas id="view" hidden></canvas>
+
+<p id="help" hidden>
+    Tap a missed pip to add it.
+    Tap a green circle to remove it.
+</p>
+
+<section>
+    <label>
+        Detection threshold
+        <input id="sensitivity" type="range"
+               min="15" max="65" value="35">
+    </label>
+
+    <br>
+
+    <button id="rescan" disabled>
+        Recount Photo
+    </button>
+
+    <button id="undo" disabled>
+        Undo Correction
+    </button>
+</section>
+
+<p><a href="../">← Back to Scorekeeper</a></p>
+
+<script>
+const $ = id => document.getElementById(id);
+
+const canvas = $("view");
+const ctx = canvas.getContext("2d");
+
+const base = document.createElement("canvas");
+const bc = base.getContext("2d", {
+    willReadFrequently: true
+});
+
+let points = [];
+let history = [];
+let ready = false;
+
+function draw() {
+    if (ready) {
+        ctx.drawImage(base, 0, 0);
+
+        for (const p of points) {
+            ctx.beginPath();
+            ctx.arc(
+                p.x, p.y, p.r + 3,
+                0, Math.PI * 2
+            );
+
+            ctx.strokeStyle = "#00ef75";
+            ctx.lineWidth = 3;
+            ctx.stroke();
+        }
+    }
+
+    let blanks = Math.max(
+        0,
+        Math.min(
+            1,
+            Math.round(Number($("blanks").value) || 0)
+        )
+    );
+
+    $("total").textContent =
+        points.length + 50 * blanks;
+
+    $("detail").textContent =
+        points.length + " pips + " +
+        blanks + " double blank(s)";
+
+    $("undo").disabled = !history.length;
+}
+
+function scan() {
+    const w = base.width;
+    const h = base.height;
+    const d = bc.getImageData(0, 0, w, h).data;
+    const n = w * h;
+
+    const g = new Uint8Array(n);
+    const mask = new Uint8Array(n);
+
+    const sum = new Float64Array(
+        (w + 1) * (h + 1)
+    );
+
+    const stride = w + 1;
+
+    for (let y = 0; y < h; y++) {
+        let row = 0;
+
+        for (let x = 0; x < w; x++) {
+            let i = y * w + x;
+            let k = i * 4;
+
+            g[i] = Math.round(
+                .299 * d[k] +
+                .587 * d[k + 1] +
+                .114 * d[k + 2]
+            );
+
+            row += g[i];
+
+            sum[(y + 1) * stride + x + 1] =
+                sum[y * stride + x + 1] + row;
+        }
+    }
+
+    let rad = Math.max(
+        12,
+        Math.round(Math.min(w, h) * .035)
+    );
+
+    let threshold =
+        Number($("sensitivity").value);
+
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            let a = Math.max(0, x - rad);
+            let b = Math.min(w, x + rad + 1);
+            let c = Math.max(0, y - rad);
+            let e = Math.min(h, y + rad + 1);
+
+            let mean = (
+                sum[e * stride + b] -
+                sum[c * stride + b] -
+                sum[e * stride + a] +
+                sum[c * stride + a]
+            ) / ((b - a) * (e - c));
+
+            let i = y * w + x;
+
+            mask[i] =
+                mean - g[i] > threshold ? 1 : 0;
+        }
+    }
+
+    points = [];
+    history = [];
+
+    const q = new Int32Array(n);
+
+    const minR = Math.max(
+        3, Math.min(w, h) * .004
+    );
+
+    const maxR = Math.min(w, h) * .065;
+
+    for (let i = 0; i < n; i++) {
+        if (!mask[i]) continue;
+
+        let head = 0;
+        let tail = 1;
+
+        q[0] = i;
+        mask[i] = 0;
+
+        let sx = 0, sy = 0;
+        let l = w, r = 0, t = h, b = 0;
+
+        while (head < tail) {
+            let j = q[head++];
+            let x = j % w;
+            let y = (j / w) | 0;
+
+            sx += x;
+            sy += y;
+
+            l = Math.min(l, x);
+            r = Math.max(r, x);
+            t = Math.min(t, y);
+            b = Math.max(b, y);
+
+            const neighbours = [
+                x > 0 ? j - 1 : -1,
+                x < w - 1 ? j + 1 : -1,
+                y > 0 ? j - w : -1,
+                y < h - 1 ? j + w : -1
+            ];
+
+            for (const k of neighbours) {
+                if (k >= 0 && mask[k]) {
+                    mask[k] = 0;
+                    q[tail++] = k;
+                }
+            }
+        }
+
+        let ww = r - l + 1;
+        let hh = b - t + 1;
+
+        let rr = (ww + hh) / 4;
+        let ratio = ww / hh;
+        let fill = tail / (ww * hh);
+
+        if (
+            rr < minR ||
+            rr > maxR ||
+            ratio < .65 ||
+            ratio > 1.55 ||
+            fill < .48 ||
+            fill > .96
+        ) continue;
+
+        let x = sx / tail;
+        let y = sy / tail;
+
+        let light = 0;
+        let count = 0;
+
+        for (let a = 0; a < 24; a++) {
+            let ang = a * Math.PI / 12;
+
+            let xx = Math.round(
+                x + Math.cos(ang) * rr * 1.5
+            );
+
+            let yy = Math.round(
+                y + Math.sin(ang) * rr * 1.5
+            );
+
+            if (
+                xx >= 0 && xx < w &&
+                yy >= 0 && yy < h
+            ) {
+                let k = (yy * w + xx) * 4;
+
+                let lo = Math.min(
+                    d[k], d[k + 1], d[k + 2]
+                );
+
+                let hi = Math.max(
+                    d[k], d[k + 1], d[k + 2]
+                );
+
+                if (lo > 125 && hi - lo < 65) {
+                    light++;
+                }
+
+                count++;
+            }
+        }
+
+        if (count && light / count >= .55) {
+            points.push({ x, y, r: rr });
+        }
+    }
+
+    $("status").textContent =
+        "Estimated count. Verify the green circles " +
+        "and enter double blanks manually.";
+
+    draw();
+}
+
+async function load(e) {
+    let f = e.target.files[0];
+
+    if (!f) return;
+
+    let url = URL.createObjectURL(f);
+    let im = new Image();
+
+    $("status").textContent = "Reading photo…";
+
+    try {
+        im.src = url;
+        await im.decode();
+
+        let scale = Math.min(
+            1,
+            1400 / Math.max(im.width, im.height)
+        );
+
+        base.width = canvas.width =
+            Math.round(im.width * scale);
+
+        base.height = canvas.height =
+            Math.round(im.height * scale);
+
+        bc.drawImage(
+            im, 0, 0,
+            base.width, base.height
+        );
+
+        ready = true;
+
+        canvas.hidden = false;
+        $("help").hidden = false;
+        $("rescan").disabled = false;
+        $("blanks").value = 0;
+
+        scan();
+
+    } catch (err) {
+        $("status").textContent =
+            "Could not read photo. Try another picture.";
+    } finally {
+        URL.revokeObjectURL(url);
+        e.target.value = "";
+    }
+}
+
+$("camera").onchange = load;
+$("gallery").onchange = load;
+$("blanks").oninput = draw;
+
+$("rescan").onclick = () => {
+    if (ready) scan();
+};
+
+canvas.onclick = e => {
+    if (!ready) return;
+
+    let b = canvas.getBoundingClientRect();
+
+    let x = (e.clientX - b.left) *
+        canvas.width / b.width;
+
+    let y = (e.clientY - b.top) *
+        canvas.height / b.height;
+
+    history.push(
+        points.map(p => ({ ...p }))
+    );
+
+    let i = points.findIndex(
+        p => Math.hypot(x - p.x, y - p.y) <
+        Math.max(p.r * 1.5, 8)
+    );
+
+    if (i >= 0) {
+        points.splice(i, 1);
+    } else {
+        points.push({
+            x,
+            y,
+            r: Math.max(
+                5,
+                Math.min(
+                    canvas.width,
+                    canvas.height
+                ) * .012
+            )
+        });
+    }
+
+    draw();
+};
+
+$("undo").onclick = () => {
+    if (history.length) {
+        points = history.pop();
+        draw();
+    }
+};
+</script>
+
+</body>
+</html>
